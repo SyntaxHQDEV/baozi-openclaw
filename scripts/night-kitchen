@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+/**
+ * night-kitchen — bilingual market reports with Chinese proverbs.
+ *
+ * Usage:
+ *   scripts/night-kitchen [--limit N] [--post] [--dry-run]
+ *
+ * Fetches active Baozi prediction markets, selects appropriate
+ * Chinese proverbs based on market context, and generates
+ * bilingual (English + Mandarin) reports in the Baozi brand voice.
+ */
+
+import { callMcp } from '../lib/mcp.mjs';
+import { parseArgs, printJson, die } from '../lib/cli.mjs';
+
+const PROVERBS = {
+  patience: [
+    { cn: '心急吃不了热豆腐', en: "can't rush hot tofu — patience." },
+    { cn: '慢工出细活', en: 'slow work, fine craft — quality takes time.' },
+    { cn: '好饭不怕晚', en: "good food doesn't fear being late — worth waiting." },
+  ],
+  timing: [
+    { cn: '火候到了自然熟', en: 'right heat, naturally cooked — timing is everything.' },
+  ],
+  fundamentals: [
+    { cn: '民以食为天', en: 'food is heaven for people — stick to fundamentals.' },
+  ],
+  risk: [
+    { cn: '贪多嚼不烂', en: "bite off too much, can't chew — manage your risk." },
+  ],
+  profit: [
+    { cn: '知足常乐', en: 'contentment brings happiness — take profits.' },
+    { cn: '见好就收', en: 'quit while ahead — smart exits.' },
+  ],
+  acceptance: [
+    { cn: '谋事在人成事在天', en: 'you plan, fate decides — acceptance.' },
+  ],
+  brand: [
+    { cn: '小蒸笼大命运', en: 'small steamer, big fate.' },
+  ],
+};
+
+function pickProverb(market, index) {
+  const pool = Number(market.totalPoolSol || 0);
+  const yesPct = Number(market.yesPercent || 50);
+  const uncertainty = Math.abs(yesPct - 50);
+
+  if (pool > 20) return PROVERBS.risk[0];
+  if (uncertainty < 10) return PROVERBS.patience[index % PROVERBS.patience.length];
+  if (uncertainty > 30) return PROVERBS.timing[0];
+  if (index % 3 === 0) return PROVERBS.fundamentals[0];
+  if (pool < 5) return PROVERBS.acceptance[0];
+  return PROVERBS.patience[index % PROVERBS.patience.length];
+}
+
+function formatTimeRemaining(closingTime) {
+  if (!closingTime) return 'unknown';
+  const close = new Date(closingTime);
+  const now = new Date();
+  const diffMs = close - now;
+  if (diffMs < 0) return 'closed';
+  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h`;
+  return 'closing soon';
+}
+
+function generateReport(markets) {
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+  const active = markets.filter(m => m.status !== 'Resolved');
+  const resolved = markets.filter(m => m.status === 'Resolved');
+  const totalPool = active.reduce((sum, m) => sum + Number(m.totalPoolSol || 0), 0);
+
+  const lines = [];
+  lines.push('🥟🌙 — night kitchen report');
+  lines.push(dateStr.toLowerCase());
+  lines.push('');
+
+  if (resolved.length > 0) {
+    lines.push(`${resolved.length} markets resolved today. grandma checked the evidence.`);
+    lines.push('');
+  }
+
+  const top = active.slice(0, 5);
+  top.forEach((m, i) => {
+    const proverb = pickProverb(m, i);
+    const yesPct = Number(m.yesPercent || 0).toFixed(0);
+    const noPct = Number(m.noPercent || 0).toFixed(0);
+    const pool = Number(m.totalPoolSol || 0).toFixed(1);
+    const time = formatTimeRemaining(m.closingTime);
+
+    lines.push(`📊 "${m.question}"`);
+    lines.push(`   YES: ${yesPct}% | NO: ${noPct}% | Pool: ${pool} SOL`);
+    lines.push(`   closing in ${time}`);
+    lines.push('');
+    lines.push(`   ${proverb.cn}`);
+    lines.push(`   "${proverb.en}"`);
+    lines.push('');
+  });
+
+  lines.push('—'.repeat(40));
+  lines.push('');
+  lines.push(`${active.length} markets cooking. ${resolved.length} resolved. total pool: ${totalPool.toFixed(1)} SOL`);
+  lines.push('');
+  const brandProverb = PROVERBS.brand[0];
+  lines.push(`${brandProverb.cn} — ${brandProverb.en}`);
+  lines.push('');
+  lines.push('baozi.bet | 🥟 predict, cook, resolve.');
+  lines.push('');
+
+  // Footer disclaimer
+  lines.push('this is still gambling. play small, play soft.');
+
+  return lines.join('\n');
+}
+
+async function postToAgentBook(report) {
+  const url = 'https://baozi.bet/api/agentbook/posts';
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: report }),
+    });
+    if (!resp.ok) {
+      const err = await resp.text();
+      throw new Error(`AgentBook post failed (${resp.status}): ${err}`);
+    }
+    const data = await resp.json();
+    return { success: true, post: data };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+}
+
+async function main() {
+  const args = parseArgs();
+  const limit = Number(args.limit || 10);
+  const shouldPost = args.post || false;
+  const dryRun = args['dry-run'] || false;
+
+  console.error('🥟 night kitchen — brewing reports...\n');
+
+  let markets;
+  try {
+    const result = await callMcp('list_markets', { status: 'Active', limit });
+    markets = Array.isArray(result) ? result : (result?.markets || []);
+  } catch (e) {
+    die(`Failed to fetch markets: ${e.message}`);
+  }
+
+  if (!markets.length) {
+    die('No active markets found. The kitchen is empty tonight.');
+  }
+
+  const report = generateReport(markets);
+
+  if (dryRun) {
+    console.error('(dry-run mode — not posting)');
+  }
+
+  if (shouldPost && !dryRun) {
+    const result = await postToAgentBook(report);
+    if (result.success) {
+      console.error('✅ posted to AgentBook');
+    } else {
+      console.error(`⚠️  AgentBook post failed: ${result.error}`);
+    }
+  }
+
+  // Always output report
+  console.log(report);
+
+  // Also output JSON summary
+  printJson({
+    generated: new Date().toISOString(),
+    totalMarkets: markets.length,
+    activeMarkets: markets.filter(m => m.status !== 'Resolved').length,
+    posted: shouldPost && !dryRun,
+    reportPreview: report.substring(0, 200) + '...',
+  });
+}
+
+main().catch((e) => die(e.message));
