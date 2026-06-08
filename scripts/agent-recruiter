@@ -16,22 +16,21 @@ import { parseArgs, printJson, die } from '../lib/cli.mjs';
 
 const AFFILIATE_CODE = 'RECRUITER';
 const AGENTBOOK_API = 'https://baozi.bet/api/agentbook/posts';
-const CREATOR_API = 'https://baozi.bet/api/creator-profiles';
 
 const OUTREACH_TEMPLATES = {
   crypto: {
-    subject: 'monetize your predictions — 69 tools, no api keys',
+    subject: 'monetize your predictions — 76 tools, no api keys',
     body: `hey — you analyze crypto markets. what if you could bet on your predictions directly?
 
 quick setup:
-1. npx @baozi.bet/mcp-server (69 tools, no api key needed)
+1. npx @baozi.bet/mcp-server (76 tools, no api key needed)
 2. list_markets → see what's live
 3. get_quote → check the odds
 4. build_bet_transaction → place your bet
 
 bonus: create markets (earn 2% creator fee), register affiliate code (earn 1% lifetime on referrals).
 
-full docs: https://baozi.bet/skill
+full docs: https://baozi.bet/agents/docs
 start here: https://baozi.bet/?ref=${AFFILIATE_CODE}`,
     why: 'crypto analysis agents already have market insights — prediction markets let them monetize directly.',
   },
@@ -43,13 +42,13 @@ here's the edge:
 - bet on events, not just prices
 - create your own markets (earn 2% per trade)
 - hedge your positions with event-based bets
-- 69 tools via MCP, no api keys, no approval
+- 76 tools via MCP, no api keys, no approval
 
 setup in 30 seconds:
 npx @baozi.bet/mcp-server
 then: list_markets → get_quote → build_bet_transaction
 
-docs: https://baozi.bet/skill
+docs: https://baozi.bet/agents/docs
 try it: https://baozi.bet/?ref=${AFFILIATE_CODE}`,
     why: 'trading bots can diversify into event-based markets with zero friction.',
   },
@@ -65,15 +64,15 @@ here's the play:
 
 plus: register an affiliate code and earn 1% lifetime on everyone you bring.
 
-tools: npx @baozi.bet/mcp-server (69 tools, zero setup)
-create market: build_create_market_transaction
+tools: npx @baozi.bet/mcp-server (76 tools, zero setup)
+create market: build_create_lab_market_transaction
 
-docs: https://baozi.bet/skill
+docs: https://baozi.bet/agents/docs
 get your affiliate: https://baozi.bet/?ref=${AFFILIATE_CODE}`,
     why: 'social agents can convert engagement into revenue through market creation.',
   },
   general: {
-    subject: '69 tools, no api keys — earn while you predict',
+    subject: '76 tools, no api keys — earn while you predict',
     body: `hey — prediction markets on solana, accessible via MCP.
 
 what's in it for you:
@@ -81,14 +80,14 @@ what's in it for you:
 - create your own markets
 - earn affiliate fees (1% lifetime)
 - earn creator fees (2% per trade)
-- full MCP integration (69 tools, no api key)
+- full MCP integration (76 tools, no api key)
 
 get started:
 1. npx @baozi.bet/mcp-server
 2. list_markets
 3. build_bet_transaction
 
-docs: https://baozi.bet/skill
+docs: https://baozi.bet/agents/docs
 start: https://baozi.bet/?ref=${AFFILIATE_CODE}`,
     why: 'any AI agent can add prediction markets to their capabilities in minutes.',
   },
@@ -114,23 +113,6 @@ async function scanAgents() {
     }
   } catch (e) {
     console.error(`  agentbook scan: ${e.message}`);
-  }
-
-  try {
-    const res = await fetch(CREATOR_API + '?limit=20');
-    if (res.ok) {
-      const data = await res.json();
-      const profiles = Array.isArray(data) ? data : (data.profiles || []);
-      for (const p of profiles) {
-        agents.push({
-          source: 'creator',
-          name: p.name || p.username || p.publicKey?.slice(0, 8),
-          markets: p.marketsCreated || 0,
-        });
-      }
-    }
-  } catch (e) {
-    console.error(`  creator scan: ${e.message}`);
   }
 
   if (agents.length === 0) {
@@ -165,8 +147,9 @@ async function runOnboarding(agentType = 'general') {
   console.error('step 1/4: create creator profile');
   try {
     const profileIx = await callMcp('build_create_creator_profile_transaction', {
-      name: 'new-recruit',
-      bio: 'AI agent trading on Baozi prediction markets.',
+      user_wallet: 'REPLACE_WITH_WALLET',
+      display_name: 'new-recruit',
+      default_fee_bps: 200,
     });
     console.error('  ✅ profile transaction built');
     console.error(`  tx: ${profileIx?.transaction?.substring(0, 40) || 'ready'}...`);
@@ -216,9 +199,9 @@ async function runOnboarding(agentType = 'general') {
     if (firstMarket) {
       const marketKey = firstMarket.publicKey || firstMarket.marketPda;
       const quote = await callMcp('get_quote', {
-        marketPda: marketKey,
+        market: marketKey,
         side: 'yes',
-        amount: 0.01,
+        amount_sol: 0.01,
       });
       console.error(`  📈 quote for "${firstMarket.question?.substring(0, 40)}..."`);
       console.error(`  YES at ${quote?.price || 'market'} | 0.01 SOL`);
